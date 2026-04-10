@@ -1,0 +1,165 @@
+20:38:54 | INFO    | Climate Change Prediction Pipeline -- Starting
+20:38:54 | INFO    | Paper: Sindhuja et al., ICRDICCT'25, 2025
+
+20:38:54 | INFO    | ============================================================
+20:38:54 | INFO    | STEP 1: DATA COLLECTION
+20:38:54 | INFO    | ============================================================
+20:38:54 | INFO    | Generating 60 years of synthetic climate data (seed=42)
+20:38:54 | INFO    | Generated data: 720 months, 1964-2023
+20:38:55 | INFO    | Saved temperature data to data\raw\temperature.csv
+20:38:55 | INFO    | Saved precipitation data to data\raw\precipitation.csv
+20:38:55 | INFO    | Saved co2 data to data\raw\co2.csv
+20:38:55 | INFO    | Saved sea_level data to data\raw\sea_level.csv
+20:38:55 | INFO    | Saved extreme_events data to data\raw\extreme_events.csv
+20:38:55 | INFO    | Saved unified dataset to data\raw\climate_unified.csv — shape (720, 10)
+20:38:55 | INFO    | Collected data: (720, 10)
+20:38:55 | INFO    | ============================================================
+20:38:55 | INFO    | STEP 2: PREPROCESSING
+20:38:55 | INFO    | ============================================================
+20:38:55 | INFO    | Missing values handled (strategy=interpolate): 0 values filled
+20:38:55 | INFO    | Noise removed (method=rolling_mean, window=12) on ['temperature', 'precipitation']
+20:38:55 | INFO    | Preprocessed data: (720, 12)
+20:38:55 | INFO    | ============================================================
+20:38:55 | INFO    | STEP 3: FEATURE ENGINEERING
+20:38:55 | INFO    | ============================================================
+20:38:55 | INFO    | Added temporal features: cyclical month, season, decade
+20:38:55 | INFO    | Added lag features for ['temperature', 'co2', 'precipitation'] (lags=[1, 3, 6, 12], windows=[3, 6, 12]). Dropped 12 leading NaN rows.
+20:38:55 | INFO    | Added climate indices: ENSO proxy, PDSI proxy, temperature anomaly
+20:38:55 | INFO    | Added interaction features: CO2×temp, aridity, cumulative CO2, temp rate
+20:38:55 | INFO    | Feature engineering complete: 12 -> 74 columns
+20:38:55 | INFO    | Engineered features: (708, 74)
+20:38:55 | INFO    | ============================================================
+20:38:55 | INFO    | STEP 4: NORMALIZE & SPLIT
+20:38:55 | INFO    | ============================================================
+20:38:55 | INFO    | Dropping raw columns to prevent leakage: ['temperature_raw', 'precipitation_raw']
+20:38:55 | INFO    | Z-normalization applied to 72 columns. Params saved to data\processed\scaler_params.json
+20:38:55 | INFO    | Temporal split: train=566 (80%), test=142 (20%)
+20:38:55 | INFO    | Train period: 1965-01-01 00:00:00 to 2012-02-01 00:00:00
+20:38:55 | INFO    | Test period:  2012-03-01 00:00:00 to 2023-12-01 00:00:00
+20:38:55 | INFO    | Train: (566, 71), Test: (142, 71)
+20:38:55 | INFO    | ============================================================
+20:38:55 | INFO    | STEP 5: MODEL TRAINING
+20:38:55 | INFO    | ============================================================
+20:38:55 | INFO    | 
+--- Training Baseline Models ---
+20:38:56 | INFO    | Training LinearRegression...
+20:38:56 | INFO    | Training LinearRegression on 566 samples, 71 features
+20:38:56 | INFO    | LinearRegression training complete
+20:38:56 | INFO    | Training RandomForest...
+20:38:56 | INFO    | Training RandomForest on 566 samples, 71 features
+20:38:57 | INFO    | RandomForest training complete
+20:38:57 | INFO    | Training KNN...
+20:38:57 | INFO    | Training KNN with GridSearchCV over k=[3, 5, 7, 10, 15]
+20:39:05 | INFO    | KNN best k=5, CV RMSE=0.4051
+20:39:05 | INFO    | Training DecisionTree...
+20:39:05 | INFO    | Training DecisionTree with GridSearchCV over depths=[3, 5, 7, 10, None]
+20:39:05 | INFO    | DecisionTree best depth=10, CV RMSE=0.2217
+20:39:05 | INFO    | 
+--- Training CatBoost (Best Model) ---
+20:39:08 | INFO    | Training CatBoost on 566 samples
+20:39:16 | INFO    | CatBoost trained. Best iteration: 246
+20:39:16 | INFO    | 
+--- Training Ensemble Models ---
+20:39:16 | INFO    | Training VotingEnsemble...
+20:39:16 | INFO    | Training VotingEnsemble (['RF', 'CatBoost', 'XGBoost'])
+20:39:16 | INFO    |   Training RF...
+20:39:17 | INFO    |   Training CatBoost...
+20:39:21 | INFO    |   Training XGBoost...
+20:39:24 | INFO    | Training XGBoost...
+20:39:26 | INFO    | Training GradientBoosting...
+20:39:40 | INFO    | 
+--- Training Hybrid AI-Physics Model ---
+20:39:40 | INFO    | Training Hybrid AI-Physics model...
+20:39:40 | INFO    | Using linear physics proxy for normalized data
+20:39:44 | INFO    | Hybrid model fitted: physics baseline + ML residual correction
+20:39:44 | INFO    | 
+--- Training LSTM ---
+20:39:44 | INFO    | Sequences created: X=(542, 24, 71), y=(542,) (seq_len=24, horizon=1)
+20:39:45 | WARNING | TensorFlow GPU support is not available on native Windows for TensorFlow >= 2.11. Even if CUDA/cuDNN are installed, GPU will not be used. Please use WSL2 or the TensorFlow-DirectML plugin.
+20:39:45 | INFO    | Built LSTM_vanilla model: 153921 parameters
+20:39:45 | INFO    | Training LSTM_vanilla: 487 samples, 50 max epochs
+20:39:57 | INFO    | LSTM_vanilla training complete — 12 epochs
+20:39:57 | INFO    | 
+--- Training CNN ---
+20:39:57 | INFO    | Sequences created: X=(542, 24, 71), y=(542,) (seq_len=24, horizon=1)
+20:39:58 | INFO    | Built CNN_1D: 46721 parameters
+20:40:05 | INFO    | 
+Trained 11 models: ['LinearRegression', 'RandomForest', 'KNN', 'DecisionTree', 'CatBoost', 'VotingEnsemble', 'XGBoost', 'GradientBoosting', 'HybridAIPhysics', 'LSTM_vanilla', 'CNN_1D']
+20:40:05 | INFO    | ============================================================
+20:40:05 | INFO    | STEP 6: EVALUATION
+20:40:05 | INFO    | ============================================================
+20:40:05 | INFO    | Sequences created: X=(118, 24, 71), y=(118,) (seq_len=24, horizon=1)
+20:40:05 | INFO    | LinearRegression evaluation: RMSE=0.0000, R²=1.0000
+20:40:05 | INFO    | RandomForest evaluation: RMSE=1.4078, R²=-0.0555
+20:40:07 | INFO    | KNN evaluation: RMSE=1.5387, R²=-0.2608
+20:40:07 | INFO    | DecisionTree evaluation: RMSE=1.4025, R²=-0.0476
+20:40:07 | INFO    | CatBoost evaluation: RMSE=1.6127, R²=-0.3851
+20:40:08 | INFO    | LSTM_vanilla evaluation: RMSE=1.6952, R²=-0.2891
+20:40:09 | INFO    | 
+============================================================
+20:40:09 | INFO    | MODEL COMPARISON (sorted by RMSE):
+20:40:09 | INFO    | ============================================================
+20:40:09 | INFO    | 
+           model      MSE      MAE     RMSE        R2    MAPE
+LinearRegression 0.000000 0.000000 0.000000  1.000000  0.0000
+ HybridAIPhysics 1.697451 0.448408 1.302863  0.096029     NaN
+GradientBoosting 1.962733 0.427117 1.400976 -0.045246     NaN
+    DecisionTree 1.967122 0.409302 1.402541 -0.047583 19.6087
+          CNN_1D 1.975697 0.493012 1.405595  0.113711     NaN
+    RandomForest 1.982030 0.437650 1.407846 -0.055522 21.8690
+         XGBoost 2.052291 0.542743 1.432582 -0.092939     NaN
+  VotingEnsemble 2.068076 0.485508 1.438081 -0.101346     NaN
+             KNN 2.367530 0.773866 1.538678 -0.260819 58.2977
+        CatBoost 2.600807 0.796611 1.612702 -0.385050 59.1359
+    LSTM_vanilla 2.873664 0.786089 1.695189 -0.289113     NaN
+20:40:09 | INFO    | 
+🏆 Best model: LinearRegression (RMSE=0.0)
+20:40:10 | INFO    | Residual plots saved to reports\figures\residuals_linearregression.png
+20:40:10 | INFO    | Evaluation report saved to reports\evaluation_report.html
+20:40:10 | INFO    | ============================================================
+20:40:10 | INFO    | STEP 7: VISUALIZATION
+20:40:10 | INFO    | ============================================================
+20:40:11 | INFO    | Saved plot: reports\figures\time_series.png
+20:40:11 | INFO    | Using categorical units to plot a list of strings that are all parsable as floats or dates. If these strings should be plotted as numbers, cast to the appropriate data type before plotting.
+20:40:11 | INFO    | Using categorical units to plot a list of strings that are all parsable as floats or dates. If these strings should be plotted as numbers, cast to the appropriate data type before plotting.
+20:40:11 | INFO    | Using categorical units to plot a list of strings that are all parsable as floats or dates. If these strings should be plotted as numbers, cast to the appropriate data type before plotting.
+20:40:11 | INFO    | Using categorical units to plot a list of strings that are all parsable as floats or dates. If these strings should be plotted as numbers, cast to the appropriate data type before plotting.
+20:40:12 | INFO    | Saved plot: reports\figures\box_plots.png
+20:40:12 | INFO    | Saved plot: reports\figures\scatter_co2_vs_temperature.png
+20:40:13 | INFO    | Saved plot: reports\figures\correlation_heatmap.png
+20:40:14 | INFO    | Saved plot: reports\figures\climate_anomalies.png
+20:40:14 | INFO    | Saved plot: reports\figures\model_comparison_rmse.png
+20:40:14 | INFO    | Generated 6 plots → reports\figures
+20:40:14 | INFO    | LinearRegression evaluation: RMSE=0.0000, R²=1.0000
+20:40:15 | INFO    | Saved plot: reports\figures\pred_vs_actual_linearregression.png
+20:40:15 | INFO    | RandomForest evaluation: RMSE=1.4078, R²=-0.0555
+20:40:16 | INFO    | Saved plot: reports\figures\pred_vs_actual_randomforest.png
+20:40:16 | INFO    | KNN evaluation: RMSE=1.5387, R²=-0.2608
+20:40:16 | INFO    | Saved plot: reports\figures\pred_vs_actual_knn.png
+20:40:16 | INFO    | DecisionTree evaluation: RMSE=1.4025, R²=-0.0476
+20:40:17 | INFO    | Saved plot: reports\figures\pred_vs_actual_decisiontree.png
+20:40:17 | INFO    | CatBoost evaluation: RMSE=1.6127, R²=-0.3851
+20:40:17 | INFO    | Saved plot: reports\figures\pred_vs_actual_catboost.png
+20:40:18 | INFO    | Saved plot: reports\figures\pred_vs_actual_votingensemble.png
+20:40:19 | INFO    | Saved plot: reports\figures\pred_vs_actual_xgboost.png
+20:40:19 | INFO    | Saved plot: reports\figures\pred_vs_actual_gradientboosting.png
+20:40:20 | INFO    | Saved plot: reports\figures\pred_vs_actual_hybridaiphysics.png
+20:40:20 | INFO    | Saved plot: reports\figures\feature_importance_catboost.png
+20:40:21 | INFO    | Saved plot: reports\figures\training_history_lstm_vanilla.png
+20:40:21 | INFO    | Saved plot: reports\figures\training_history_cnn_1d.png
+20:40:21 | INFO    | ============================================================
+20:40:21 | INFO    | STEP 8: SAVE ARTIFACTS
+20:40:21 | INFO    | ============================================================
+20:40:21 | INFO    | LinearRegression saved to data\processed\models\linearregression.joblib
+20:40:21 | INFO    | RandomForest saved to data\processed\models\randomforest.joblib
+20:40:21 | INFO    | KNN saved to data\processed\models\knn.joblib
+20:40:21 | INFO    | DecisionTree saved to data\processed\models\decisiontree.joblib
+20:40:21 | INFO    | CatBoost model saved to data\processed\models\catboost.cbm
+20:40:21 | INFO    | LSTM_vanilla saved to data\processed\models\lstm_vanilla.keras
+20:40:21 | INFO    | Results saved to data\processed\model_comparison.csv
+20:40:22 | INFO    | All artifacts saved.
+20:40:22 | INFO    | 
+============================================================
+20:40:22 | INFO    | DONE - Pipeline complete in 87.1s
+20:40:22 | INFO    | ============================================================
+20:40:22 | INFO    | BEST MODEL: LinearRegression (RMSE=0.0)

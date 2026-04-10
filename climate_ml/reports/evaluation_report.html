@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Climate ML Evaluation Report</title>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; margin: 40px; background: #f7f7f7; }
+        h1 { color: #2c3e50; border-bottom: 3px solid #3498db; padding-bottom: 10px; }
+        h2 { color: #34495e; }
+        table { border-collapse: collapse; width: 100%; margin: 20px 0; background: white;
+                 box-shadow: 0 2px 8px rgba(0,0,0,0.1); }
+        th { background: #3498db; color: white; padding: 12px; text-align: left; }
+        td { padding: 10px; border-bottom: 1px solid #eee; }
+        tr:hover { background: #f5f5f5; }
+        .best { background: #d5f5e3 !important; font-weight: bold; }
+        .metric-card { display: inline-block; background: white; padding: 20px;
+                       margin: 10px; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+                       min-width: 150px; text-align: center; }
+        .metric-value { font-size: 24px; font-weight: bold; color: #2c3e50; }
+        .metric-label { color: #7f8c8d; margin-top: 5px; }
+        .badge { background: #27ae60; color: white; padding: 4px 12px;
+                  border-radius: 12px; font-size: 14px; }
+    </style>
+</head>
+<body>
+    <h1>🌍 Climate Change Prediction — Model Evaluation Report</h1>
+    <p><em>Based on: Sindhuja et al., ICRDICCT'25, 2025</em></p>
+
+    <h2>🏆 Best Model: <span class="badge">LinearRegression</span></h2>
+
+    <h2>Model Comparison</h2>
+    <table border="1" class="dataframe comparison">
+  <thead>
+    <tr style="text-align: right;">
+      <th>model</th>
+      <th>MSE</th>
+      <th>MAE</th>
+      <th>RMSE</th>
+      <th>R2</th>
+      <th>MAPE</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>LinearRegression</td>
+      <td>0.000000</td>
+      <td>0.000000</td>
+      <td>0.000000</td>
+      <td>1.000000</td>
+      <td>0.000000</td>
+    </tr>
+    <tr>
+      <td>HybridAIPhysics</td>
+      <td>1.697451</td>
+      <td>0.448408</td>
+      <td>1.302863</td>
+      <td>0.096029</td>
+      <td>NaN</td>
+    </tr>
+    <tr>
+      <td>GradientBoosting</td>
+      <td>1.962733</td>
+      <td>0.427117</td>
+      <td>1.400976</td>
+      <td>-0.045246</td>
+      <td>NaN</td>
+    </tr>
+    <tr>
+      <td>DecisionTree</td>
+      <td>1.967122</td>
+      <td>0.409302</td>
+      <td>1.402541</td>
+      <td>-0.047583</td>
+      <td>19.608700</td>
+    </tr>
+    <tr>
+      <td>CNN_1D</td>
+      <td>1.975697</td>
+      <td>0.493012</td>
+      <td>1.405595</td>
+      <td>0.113711</td>
+      <td>NaN</td>
+    </tr>
+    <tr>
+      <td>RandomForest</td>
+      <td>1.982030</td>
+      <td>0.437650</td>
+      <td>1.407846</td>
+      <td>-0.055522</td>
+      <td>21.869000</td>
+    </tr>
+    <tr>
+      <td>XGBoost</td>
+      <td>2.052291</td>
+      <td>0.542743</td>
+      <td>1.432582</td>
+      <td>-0.092939</td>
+      <td>NaN</td>
+    </tr>
+    <tr>
+      <td>VotingEnsemble</td>
+      <td>2.068076</td>
+      <td>0.485508</td>
+      <td>1.438081</td>
+      <td>-0.101346</td>
+      <td>NaN</td>
+    </tr>
+    <tr>
+      <td>KNN</td>
+      <td>2.367530</td>
+      <td>0.773866</td>
+      <td>1.538678</td>
+      <td>-0.260819</td>
+      <td>58.297700</td>
+    </tr>
+    <tr>
+      <td>CatBoost</td>
+      <td>2.600807</td>
+      <td>0.796611</td>
+      <td>1.612702</td>
+      <td>-0.385050</td>
+      <td>59.135900</td>
+    </tr>
+    <tr>
+      <td>LSTM_vanilla</td>
+      <td>2.873664</td>
+      <td>0.786089</td>
+      <td>1.695189</td>
+      <td>-0.289113</td>
+      <td>NaN</td>
+    </tr>
+  </tbody>
+</table>
+
+    <h2>Methodology</h2>
+    <ul>
+        <li><strong>Preprocessing:</strong> Z-normalization (paper requirement)</li>
+        <li><strong>Split:</strong> 80/20 temporal (no data leakage)</li>
+        <li><strong>Metrics:</strong> MSE, MAE, RMSE, R² (paper Section 2.1.4)</li>
+    </ul>
+
+    <h2>Reference</h2>
+    <p>Sindhuja, E., Begum, M.S., Shanthi, U., Neha, E., Madhurima, Y. (2025).
+    "Climate Change Prediction and Analysis Using Machine Learning."
+    ICRDICCT'25.</p>
+</body>
+</html>
