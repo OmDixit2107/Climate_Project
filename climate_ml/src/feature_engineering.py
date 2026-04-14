@@ -145,7 +145,9 @@ class ClimateFeatureEngineer:
                 clim_mean = df_out.groupby("month")["temperature"].transform(
                     lambda x: x.rolling(30 * 12, min_periods=12).mean()
                 )
-                df_out["temp_anomaly_30yr"] = df_out["temperature"] - clim_mean
+                df_out["temp_anomaly_30yr"] = (
+                    df_out["temperature"] - clim_mean
+                ).fillna(temp_anomaly)
             else:
                 df_out["temp_anomaly_30yr"] = temp_anomaly
 
@@ -190,7 +192,7 @@ class ClimateFeatureEngineer:
 
         # Temperature rate of change
         if "temperature" in df_out.columns:
-            df_out["temp_rate_of_change"] = df_out["temperature"].diff()
+            df_out["temp_rate_of_change"] = df_out["temperature"].diff().fillna(0.0)
 
         logger.info("Added interaction features: CO2×temp, aridity, cumulative CO2, temp rate")
         return df_out

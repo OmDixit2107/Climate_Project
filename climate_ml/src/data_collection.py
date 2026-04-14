@@ -1,18 +1,23 @@
 """Data collection module for climate change prediction system.
 
-Provides synthetic climate data generation and optional real API integration
-for NOAA, NASA, and other climate data sources.
+Synthetic generation is used when ``use_real_api`` is false in config.
+
+When ``use_real_api`` is true, data are fetched from public NASA, NOAA,
+Our World in Data, and Open-Meteo endpoints (see ``real_data_sources``).
+Failures raise ``RealDataFetchError``; synthetic data is never used as a
+silent fallback in real mode.
 
 Reference: Sindhuja et al., ICRDICCT'25, 2025 — Section 2.1.1
 """
 
 import logging
-import os
 from pathlib import Path
-from typing import Dict, Optional, Tuple
+from typing import Any, Dict, Optional
 
 import numpy as np
 import pandas as pd
+
+from src.real_data_sources import RealDataFetchError, assemble_real_climate_dataframe
 
 logger = logging.getLogger(__name__)
 
@@ -20,11 +25,12 @@ logger = logging.getLogger(__name__)
 class DataCollector:
     """Collects and generates climate datasets for ML training.
 
-    Supports synthetic data generation (default) and optional real API
-    integration with NOAA GHCN, NASA GISTEMP/POWER, and Mauna Loa CO2.
+    Supports synthetic data generation and real public climate datasets
+    (NASA GISTEMP, NOAA Mauna Loa CO₂, OWID sea level, Open-Meteo ERA5-based
+    precipitation and humidity at a configurable grid point).
 
     Attributes:
-        seed: Random seed for reproducibility.
+        seed: Random seed for reproducible synthetic data.
         data_dir: Path to raw data directory.
     """
 
@@ -41,7 +47,7 @@ class DataCollector:
         self.data_dir.mkdir(parents=True, exist_ok=True)
 
     # -----------------------------------------------------------------
-    # Synthetic data generation (primary path)
+    # Synthetic data generation
     # -----------------------------------------------------------------
 
     def generate_sample_data(self, n_years: int = 60) -> Dict[str, pd.DataFrame]:
@@ -51,7 +57,7 @@ class DataCollector:
         precipitation, CO2, sea level, and extreme weather events.
 
         Args:
-            n_years: Number of years of data to generate (default 60: 1964-2023).
+            n_years: Number of years of synthetic data to generate (default 60: 1964-2023).
 
         Returns:
             Dictionary with keys 'temperature', 'precipitation', 'co2',
@@ -65,17 +71,14 @@ class DataCollector:
             start=f"{start_year}-01-01", periods=n_months, freq="MS"
         )
         months = np.arange(n_months)
-        years_decimal = start_year + months / 12.0
 
         # --- Temperature ---
-        # Sinusoidal seasonal cycle + linear warming trend + noise
         seasonal = 15.0 * np.sin(2 * np.pi * months / 12 - np.pi / 2)
-        baseline_temp = 14.0  # Global average ~14°C
-        warming_trend = 0.02 * (months / 12)  # +0.02°C/year
+        baseline_temp = 14.0
+        warming_trend = 0.02 * (months / 12)
         noise = self.rng.normal(0, 0.5, n_months)
         temperature = baseline_temp + seasonal + warming_trend + noise
 
-        # TMAX/TMIN derived from TAVG
         temp_range = 8.0 + 2.0 * np.sin(2 * np.pi * months / 12)
         tmax = temperature + temp_range / 2 + self.rng.normal(0, 0.3, n_months)
         tmin = temperature - temp_range / 2 + self.rng.normal(0, 0.3, n_months)
@@ -90,8 +93,7 @@ class DataCollector:
         }).set_index("date")
 
         # --- Precipitation ---
-        # Log-normal distribution with seasonal variation
-        precip_base = 80.0  # mm/month baseline
+        precip_base = 80.0
         precip_seasonal = 30.0 * np.sin(2 * np.pi * months / 12 + np.pi / 3)
         precip_mean = precip_base + precip_seasonal
         precipitation = self.rng.lognormal(
@@ -99,7 +101,6 @@ class DataCollector:
             sigma=0.3,
             size=n_months,
         )
-        # Add slight increasing trend (more extreme precipitation)
         precipitation *= (1 + 0.001 * months / 12)
 
         df_precip = pd.DataFrame({
@@ -110,11 +111,9 @@ class DataCollector:
         }).set_index("date")
 
         # --- CO2 ---
-        # Exponential growth from ~315 ppm (1964) to ~420 ppm (2023)
         co2_base = 315.0
-        co2_growth_rate = 0.004  # ~0.4% per year
+        co2_growth_rate = 0.004
         co2_trend = co2_base * np.exp(co2_growth_rate * (months / 12))
-        # Add seasonal oscillation (biosphere breathing: ~6 ppm amplitude)
         co2_seasonal = -3.0 * np.sin(2 * np.pi * months / 12)
         co2 = co2_trend + co2_seasonal + self.rng.normal(0, 0.3, n_months)
 
@@ -127,10 +126,8 @@ class DataCollector:
         }).set_index("date")
 
         # --- Sea Level ---
-        # Linear rise + acceleration + noise
-        # ~1.5 mm/yr early, accelerating to ~3.5 mm/yr recently
         t_years = months / 12
-        sea_level_base = 0.0  # mm relative to start
+        sea_level_base = 0.0
         linear_component = 1.5 * t_years
         acceleration = 0.03 * t_years ** 2
         sea_level_noise = self.rng.normal(0, 2.0, n_months)
@@ -144,9 +141,8 @@ class DataCollector:
         }).set_index("date")
 
         # --- Extreme Events ---
-        # Poisson-distributed occurrences, increasing frequency
-        base_rate = 0.3  # events per month
-        rate_increase = 0.002 * t_years  # increasing with time
+        base_rate = 0.3
+        rate_increase = 0.002 * t_years
         event_rates = base_rate + rate_increase
         extreme_events = self.rng.poisson(event_rates)
 
@@ -157,7 +153,9 @@ class DataCollector:
             "month": [d.month for d in dates],
         }).set_index("date")
 
-        logger.info(f"Generated data: {n_months} months, {start_year}-{start_year + n_years - 1}")
+        logger.info(
+            f"Generated data: {n_months} months, {start_year}-{start_year + n_years - 1}"
+        )
 
         return {
             "temperature": df_temp,
@@ -176,54 +174,81 @@ class DataCollector:
         Returns:
             Unified DataFrame with all climate variables aligned by date.
         """
-        # Collect non-duplicate columns from each dataset
         merged = datasets["temperature"].copy()
 
         for key in ["precipitation", "co2", "sea_level", "extreme_events"]:
             df = datasets[key]
-            # Drop duplicate columns (year, month already in merged)
             cols_to_add = [c for c in df.columns if c not in merged.columns]
             if cols_to_add:
                 merged = merged.join(df[cols_to_add], how="outer")
 
+        merged["date"] = merged.index
         return merged
 
     def load_or_generate(
         self,
         use_real_data: bool = False,
         n_years: int = 60,
+        real_data_config: Optional[Dict[str, Any]] = None,
     ) -> pd.DataFrame:
-        """Master method: generate synthetic data and save to disk.
+        """Load real climate data or generate synthetic data.
 
-        Attempts real API calls if use_real_data=True, otherwise falls
-        back to synthetic generation.
+        When ``use_real_data`` is True, downloads from public sources and raises
+        ``RealDataFetchError`` on failure (no silent fallback to synthetic data).
 
         Args:
-            use_real_data: If True, attempt real API calls (not implemented).
-            n_years: Years of synthetic data.
+            use_real_data: If True, fetch real datasets; if False, synthesize.
+            n_years: For synthetic data, years to generate; for real data, the
+                most recent this many years are retained after merging.
+            real_data_config: Options for real fetches (URLs, timeouts, Open-Meteo
+                latitude/longitude, etc.). See ``config.yaml`` under ``real_data``.
 
         Returns:
-            Unified DataFrame with all climate variables.
-        """
-        if use_real_data:
-            logger.warning(
-                "Real API integration not configured. "
-                "Falling back to synthetic data generation."
-            )
+            Unified DataFrame with DatetimeIndex, ``date`` column, and numeric fields.
 
-        # Generate synthetic data
+        Raises:
+            RealDataFetchError: When ``use_real_data`` and a required fetch fails.
+        """
+        real_data_config = real_data_config or {}
+
+        if use_real_data:
+            logger.info(
+                "REAL climate data mode: fetching NASA/NOAA/OWID/Open-Meteo "
+                "(synthetic fallback is disabled)."
+            )
+            try:
+                unified = assemble_real_climate_dataframe(
+                    n_years=n_years,
+                    config=real_data_config,
+                )
+            except RealDataFetchError:
+                raise
+            except Exception as e:
+                raise RealDataFetchError(
+                    f"Unexpected failure while loading real climate data: {e}\n"
+                    "Synthetic data is not used when use_real_api is true."
+                ) from e
+
+            unified_path = self.data_dir / "climate_unified.csv"
+            unified.to_csv(unified_path, index=False)
+            logger.info(
+                "Saved real unified dataset to %s — shape %s",
+                unified_path,
+                unified.shape,
+            )
+            return unified
+
+        # Synthetic path
         datasets = self.generate_sample_data(n_years=n_years)
 
-        # Save individual datasets
         for name, df in datasets.items():
             path = self.data_dir / f"{name}.csv"
             df.to_csv(path)
             logger.info(f"Saved {name} data to {path}")
 
-        # Merge and save unified dataset
         unified = self._merge_datasets(datasets)
         unified_path = self.data_dir / "climate_unified.csv"
-        unified.to_csv(unified_path)
+        unified.to_csv(unified_path, index=False)
         logger.info(f"Saved unified dataset to {unified_path} — shape {unified.shape}")
 
         return unified

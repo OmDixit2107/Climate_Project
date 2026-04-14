@@ -166,6 +166,7 @@ class RandomForestClimate(BaseClimateModel):
         max_depth: Optional[int] = None,
         min_samples_split: int = 5,
         random_state: int = 42,
+        n_jobs: int = 1,
     ):
         super().__init__(name="RandomForest")
         self.model = RandomForestRegressor(
@@ -173,7 +174,7 @@ class RandomForestClimate(BaseClimateModel):
             max_depth=max_depth,
             min_samples_split=min_samples_split,
             random_state=random_state,
-            n_jobs=-1,
+            n_jobs=n_jobs,
         )
 
     def get_feature_importance(
@@ -228,13 +229,19 @@ class KNNClimate(BaseClimateModel):
         Returns:
             Self for chaining.
         """
-        logger.info(f"Training KNN with GridSearchCV over k={self.k_values}")
+        n_splits = 3
+        min_train_size = len(X_train) // (n_splits + 1)
+        valid_k_values = [k for k in self.k_values if k <= max(1, min_train_size)]
+        if not valid_k_values:
+            valid_k_values = [1]
+
+        logger.info(f"Training KNN with GridSearchCV over k={valid_k_values}")
         grid = GridSearchCV(
             KNeighborsRegressor(),
-            param_grid={"n_neighbors": self.k_values},
-            cv=TimeSeriesSplit(n_splits=3),
+            param_grid={"n_neighbors": valid_k_values},
+            cv=TimeSeriesSplit(n_splits=n_splits),
             scoring="neg_root_mean_squared_error",
-            n_jobs=-1,
+            n_jobs=1,
         )
         grid.fit(X_train, y_train)
         self.model = grid.best_estimator_
@@ -285,7 +292,7 @@ class DecisionTreeClimate(BaseClimateModel):
             param_grid={"max_depth": self.max_depths},
             cv=TimeSeriesSplit(n_splits=3),
             scoring="neg_root_mean_squared_error",
-            n_jobs=-1,
+            n_jobs=1,
         )
         grid.fit(X_train, y_train)
         self.model = grid.best_estimator_

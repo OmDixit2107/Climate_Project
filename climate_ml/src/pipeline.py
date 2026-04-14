@@ -26,6 +26,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.data_collection import DataCollector
+from src.real_data_sources import RealDataFetchError
 from src.preprocessing import ClimatePreprocessor
 from src.feature_engineering import ClimateFeatureEngineer
 from src.evaluation import ModelEvaluator
@@ -96,6 +97,48 @@ class ClimatePipeline:
         self.models: Dict[str, Any] = {}
         self.results: Optional[pd.DataFrame] = None
 
+    def _drop_contemporaneous_target_features(
+        self,
+        df: pd.DataFrame,
+        target: str,
+    ) -> pd.DataFrame:
+        """Remove same-timestep features that directly encode the target.
+
+        For forward forecasting we keep lagged target features, but drop
+        contemporaneous variables and engineered columns that are direct
+        functions of the current target value.
+        """
+        drop_cols = set()
+
+        # Generic target-derived columns: keep explicit lag features only.
+        for col in df.columns:
+            if col.startswith(f"{target}_") and "_lag" not in col:
+                drop_cols.add(col)
+
+        if target == "temperature":
+            drop_cols.update(
+                {
+                    "tmax",
+                    "tmin",
+                    "enso_proxy",
+                    "pdsi_proxy",
+                    "temp_anomaly_30yr",
+                    "temp_rate_of_change",
+                    "co2_temp_interaction",
+                    "aridity_proxy",
+                }
+            )
+
+        drop_cols = [col for col in drop_cols if col in df.columns and col != target]
+        if drop_cols:
+            logger.info(
+                "Dropping contemporaneous target-derived features: %s",
+                sorted(drop_cols),
+            )
+            df = df.drop(columns=sorted(drop_cols))
+
+        return df
+
     def step1_collect_data(self) -> pd.DataFrame:
         """Step 1: Data Collection."""
         logger.info("=" * 60)
@@ -105,6 +148,7 @@ class ClimatePipeline:
         self.raw_data = self.collector.load_or_generate(
             use_real_data=self.data_config.get("use_real_api", False),
             n_years=self.data_config.get("n_years_synthetic", 60),
+            real_data_config=self.data_config.get("real_data"),
         )
         logger.info(f"Collected data: {self.raw_data.shape}")
         return self.raw_data
@@ -156,6 +200,7 @@ class ClimatePipeline:
         logger.info("=" * 60)
 
         target = self.data_config.get("target_variable", "temperature")
+        forecast_horizon = int(self.data_config.get("forecast_horizon", 1))
 
         # Separate target before normalization to avoid leakage
         df = self.processed_data.copy()
@@ -179,8 +224,21 @@ class ClimatePipeline:
             logger.info(f"Dropping constant columns: {constant_cols}")
             df = df.drop(columns=constant_cols)
 
+        df = self._drop_contemporaneous_target_features(df, target)
+
+        # Align labels for forward forecasting so features at time t only predict
+        # the target at time t + horizon, avoiding same-timestep target leakage.
+        if forecast_horizon < 1:
+            raise ValueError(f"forecast_horizon must be >= 1, got {forecast_horizon}")
+        if forecast_horizon > 1:
+            logger.info(f"Aligning target for {forecast_horizon}-step-ahead forecast")
+        else:
+            logger.info("Aligning target for 1-step-ahead forecast")
+        df[target] = df[target].shift(-forecast_horizon)
+        df = df.dropna(subset=[target])
+
         # Fill any remaining NaN values before normalization
-        df = df.fillna(method="ffill").fillna(method="bfill").fillna(0)
+        df = df.ffill().bfill().fillna(0)
 
         # Z-normalize (paper requirement)
         df_norm, scaler = self.preprocessor.z_normalize(df)
@@ -247,10 +305,13 @@ class ClimatePipeline:
         # --- 5d. Hybrid AI-Physics ---
         if self.model_config.get("run_hybrid", True):
             logger.info("\n--- Training Hybrid AI-Physics Model ---")
-            from src.models.hybrid_ai_physics import HybridAIPhysicsModel
-            hybrid = HybridAIPhysicsModel()
-            hybrid.fit(self.X_train, self.y_train)
-            self.models["HybridAIPhysics"] = hybrid
+            try:
+                from src.models.hybrid_ai_physics import HybridAIPhysicsModel
+                hybrid = HybridAIPhysicsModel()
+                hybrid.fit(self.X_train, self.y_train)
+                self.models["HybridAIPhysics"] = hybrid
+            except Exception as e:
+                logger.error(f"Hybrid AI-Physics training failed: {e}")
 
         # --- 5e. LSTM (deep learning) ---
         if self.model_config.get("run_lstm", True):
@@ -509,7 +570,12 @@ if __name__ == "__main__":
     # Load config and run
     config = load_config(args.config)
     pipeline = ClimatePipeline(config)
-    results = pipeline.run_full_pipeline()
+    try:
+        results = pipeline.run_full_pipeline()
+    except RealDataFetchError as e:
+        logging.getLogger(__name__).error("%s", e)
+        print("\nREAL DATA FETCH FAILED:\n", e, file=sys.stderr)
+        sys.exit(1)
 
     print("\n\nFinal Results:")
     print(results.to_string(index=False))

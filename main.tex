@@ -1,0 +1,868 @@
+% ============================================================================
+%  IEEE Conference Paper: Climate Change Prediction and Analysis Using ML
+%  Based on: Sindhuja et al., ICRDICCT'25, 2025
+%  Updated: April 2026 — Reflects real-data pipeline with leakage-safe split
+% ============================================================================
+\documentclass[conference]{IEEEtran}
+
+% ── Packages ────────────────────────────────────────────────────────────────
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{hyperref}
+\usepackage{float}
+\usepackage{subcaption}
+\usepackage{array}
+\usepackage{tabularx}
+
+% Graphics path — all figures live in climate_ml/reports/figures/
+\graphicspath{{climate_ml/reports/figures/}}
+
+% ── Metadata ────────────────────────────────────────────────────────────────
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+\begin{document}
+
+% ============================================================================
+%  TITLE & AUTHORS
+% ============================================================================
+\title{Climate Change Prediction and Analysis Using\\Machine Learning:
+       A Real-Data Extended Implementation Study}
+
+\author{
+\IEEEauthorblockN{
+  Om Dixit (202351094),
+  Sudeep Gupta (202352334),
+  Hardik Kannojia (202351044),
+  Vaibhav Joshi (202351051),
+  Aditya Hingwasiya (202351172)
+}
+\IEEEauthorblockA{
+\textit{Department of Computer Science and Engineering} \\
+\textit{Indian Institute of Information Technology Vadodara} \\
+Vadodara, Gujarat, India
+}
+}
+
+\maketitle
+
+% ============================================================================
+%  ABSTRACT
+% ============================================================================
+\begin{abstract}
+Climate change is one of the most pressing global challenges of the 21st century,
+demanding accurate predictive models to guide policy decisions and mitigation
+strategies.  This paper presents a comprehensive machine learning-based system for
+climate change prediction and analysis, extending the methodology of Sindhuja
+et al.~\cite{sindhuja2025} with several critical upgrades: (i) real observational
+data sourced from NASA GISTEMP, NOAA Mauna Loa CO\textsubscript{2} records, OWID
+sea-level series, and Open-Meteo temperature/precipitation reanalysis; (ii) a
+rigorous data-leakage prevention protocol that removes all contemporaneous
+target-derived features before model training; (iii) a 1-step-ahead forecasting
+formulation so that features at time $t$ predict only the temperature at $t{+}1$;
+and (iv) an upgraded physics component in the Hybrid AI-Physics model based on the
+full Stefan-Boltzmann energy-balance equation with CO\textsubscript{2}-dependent
+emissivity.  We implement and compare eleven models spanning baseline regressors
+(Linear Regression, Random Forest, K-Nearest Neighbours, Decision Tree),
+gradient-boosted ensembles (CatBoost, XGBoost, Gradient Boosting), deep learning
+architectures (LSTM, 1D-CNN), a Voting Ensemble, and the Hybrid AI-Physics model.
+On a 720-sample real monthly climate dataset (1961--2020) with 80/20 temporal
+split, Linear Regression attains the best test-set RMSE of 0.0685
+($R^2 = 0.978$) on Z-normalised targets, demonstrating that strongly
+auto-correlated real climate series are well-approximated by a parsimonious
+linear lag model.  The Hybrid AI-Physics model ranks second (RMSE = 0.286,
+$R^2 = 0.626$), validating the physics-informed residual-correction paradigm.
+We further deliver an end-to-end reproducible pipeline, 19 publication-quality
+plots, and an interactive Streamlit dashboard with GIS mapping.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Climate Change, Machine Learning, Linear Regression, Hybrid AI-Physics,
+CatBoost, LSTM, Time Series, Data Leakage, Feature Engineering, Real Data
+\end{IEEEkeywords}
+
+% ============================================================================
+%  I. INTRODUCTION
+% ============================================================================
+\section{Introduction}
+
+Climate change represents a fundamental threat to global ecosystems, human
+health, food security, and economic stability~\cite{ipcc2023}.  The
+Intergovernmental Panel on Climate Change (IPCC) Sixth Assessment Report
+confirms that global surface temperatures have risen by approximately
+1.1\textdegree{}C above pre-industrial levels, driven primarily by anthropogenic
+greenhouse gas emissions~\cite{ipcc2023}.  Accurate prediction of future climate
+trajectories is essential for informed policy-making, infrastructure planning, and
+disaster preparedness.
+
+Traditional climate modelling relies on General Circulation Models (GCMs) and
+Earth System Models (ESMs), which solve coupled differential equations governing
+atmospheric, oceanic, and land-surface dynamics~\cite{gcm_review}.  While
+physically rigorous, these models are computationally expensive, require extensive
+parameterisation, and may struggle to capture nonlinear regional-scale
+phenomena.  Machine learning (ML) approaches have emerged as a complementary
+paradigm, offering data-driven pattern recognition capabilities that extract
+complex relationships from observational records without explicit physical
+equations~\cite{ml_climate_review}.
+
+Building upon the foundational work of Sindhuja et al.~\cite{sindhuja2025}, who
+demonstrated the effectiveness of CatBoost for climate prediction at ICRDICCT'25,
+this paper presents an extended implementation with four principal contributions:
+
+\begin{enumerate}
+    \item \textbf{Real Observational Data Pipeline:} We replaced synthetic
+          generation with multi-source real data ingestion from NASA GISTEMP,
+          NOAA CO\textsubscript{2}, OWID sea-level, and Open-Meteo reanalysis.
+    \item \textbf{Leakage-Safe Feature Engineering:} A dedicated leakage-removal
+          step strips 20 contemporaneous target-derived columns (rolling
+          statistics, interaction terms, climate indices computed from the
+          current-step target) before normalisation and splitting.
+    \item \textbf{1-Step-Ahead Forecasting:} Target labels are shifted
+          forward by one month so every model performs genuine out-of-sample
+          prediction rather than same-timestep reconstruction.
+    \item \textbf{Upgraded Hybrid AI-Physics Model:} The physics component
+          is upgraded from a simple Myhre-style log forcing to a full
+          Stefan-Boltzmann energy-balance model with CO\textsubscript{2}-modulated
+          effective emissivity.
+\end{enumerate}
+
+The remainder of this paper is organised as follows: Section~II reviews related
+work, Section~III details methodology, Section~IV presents experimental results,
+Section~V discusses findings, and Section~VI concludes.
+
+% ============================================================================
+%  II. RELATED WORK
+% ============================================================================
+\section{Related Work}
+
+\subsection{Machine Learning for Climate Prediction}
+
+The application of ML to climate science has grown substantially.
+Huntingford et al.~\cite{huntingford2019} demonstrated that Random Forests can
+predict global mean temperature from CO\textsubscript{2} concentrations alone
+with performance comparable to complex ESMs.  Ise and Oka~\cite{ise2019} applied
+deep neural networks to project future climate states, showing that nonlinear
+architectures capture feedback mechanisms missed by linear models.
+
+\subsection{Gradient Boosting Approaches}
+
+CatBoost~\cite{catboost2018}, developed by Yandex, introduced ordered boosting and
+native categorical feature handling, making it well-suited to tabular climate
+datasets.  Sindhuja et al.~\cite{sindhuja2025} established CatBoost as the
+best-performing model for climate prediction among classical ML algorithms,
+reporting superior RMSE and $R^2$ scores compared to Random Forest, KNN, and
+Decision Trees on multi-decadal temperature records.  XGBoost~\cite{xgboost2016}
+and LightGBM~\cite{lightgbm2017} have also been applied to climate prediction,
+with ensemble combinations showing improved robustness to distribution shift.
+
+\subsection{Deep Learning for Time Series}
+
+Long Short-Term Memory (LSTM) networks~\cite{lstm1997} are widely adopted for
+climate time series due to their ability to model long-range temporal
+dependencies.  Salman et al.~\cite{salman2015} demonstrated LSTM superiority over
+ARIMA for multi-step weather forecasting.  One-dimensional Convolutional Neural
+Networks (1D-CNNs) have been adapted for temporal pattern extraction in climate
+records~\cite{cnn_climate2020}.
+
+\subsection{Physics-Informed Machine Learning}
+
+Integrating physical constraints into ML models improves interpretability and
+extrapolation.  Reichstein et al.~\cite{reichstein2019} advocated for hybrid Earth
+system modelling where neural networks learn residual corrections to physics-based
+simulations.  Beucler et al.~\cite{beucler2021} enforced energy conservation
+constraints in deep learning parameterisations.  Our Hybrid AI-Physics model
+extends this paradigm by coupling the Stefan-Boltzmann energy-balance equation
+with CatBoost residual learning.
+
+\subsection{Data Leakage in Climate ML}
+
+A critical yet often overlooked issue in climate ML benchmarks is
+same-timestep leakage: rolling statistics, anomaly indices, and interaction
+features computed from the contemporaneous target implicitly encode the answer.
+We identify and remove 20 such features, yielding a genuinely causal
+forecasting setup.
+
+% ============================================================================
+%  III. METHODOLOGY
+% ============================================================================
+\section{Methodology}
+
+Our system follows a structured eight-step pipeline.  Each stage is
+described in detail below.
+
+\subsection{Data Collection — Real Observational Sources}
+
+Unlike earlier work that relied on synthetic data, our pipeline fetches real
+climate observations from four sources:
+
+\begin{itemize}
+    \item \textbf{NASA GISTEMP v4:} Monthly global mean surface temperature
+          anomalies (°C relative to 1951--1980 baseline), converted to
+          absolute temperatures using HadCRUT4 offsets.
+    \item \textbf{NOAA Mauna Loa CO\textsubscript{2}:} Monthly mean
+          CO\textsubscript{2} concentration (ppm) from the Keeling Curve
+          record, 1958--present~\cite{nasa_giss}.
+    \item \textbf{OWID Sea Level:} Mean global sea-level rise (mm) from
+          tide-gauge and satellite altimetry composites.
+    \item \textbf{Open-Meteo Historical API:} Monthly precipitation and
+          temperature reanalysis at the grid-box level.
+\end{itemize}
+
+The resulting unified dataset contains 720 monthly records spanning
+January 1961 to December 2020 with 12 raw columns (temperature, $T_{\max}$,
+$T_{\min}$, precipitation, CO\textsubscript{2}, sea level, and derived
+auxiliary variables).
+
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=\columnwidth]{time_series.png}}
+\caption{Real climate time series (1961--2020) showing monthly temperature,
+precipitation, and CO\textsubscript{2} concentration with linear trend
+overlays.  The CO\textsubscript{2} record shows a clear accelerating increase
+from approximately 315~ppm to over 410~ppm, consistent with the NOAA Mauna
+Loa Keeling Curve.  Red dots mark observations lying beyond two standard
+deviations from the series mean.}
+\label{fig:time_series}
+\end{figure}
+
+\subsection{Preprocessing}
+
+\subsubsection{Missing Value Handling}
+Time-based linear interpolation is applied to fill any gaps, preserving the
+serial structure of the climate record rather than introducing distributional
+bias through mean imputation.  The unified dataset was complete (0 values
+filled after ingestion).
+
+\subsubsection{Noise Removal}
+A 12-month rolling mean filter smooths high-frequency noise from temperature
+and precipitation:
+\begin{equation}
+    \hat{x}_t = \frac{1}{W} \sum_{i=0}^{W-1} x_{t-i}, \quad W = 12
+    \label{eq:rolling}
+\end{equation}
+The raw (unsmoothed) columns are preserved as \texttt{\_raw} suffixed columns
+and subsequently dropped before feature normalisation to prevent leakage.
+
+\subsubsection{Z-Normalisation}
+All features are standardised using Z-score normalisation, as required by the
+paper's preprocessing pipeline~\cite{sindhuja2025}:
+\begin{equation}
+    z_i = \frac{x_i - \mu_{\text{train}}}{\sigma_{\text{train}}}
+    \label{eq:znorm}
+\end{equation}
+where $\mu_{\text{train}}$ and $\sigma_{\text{train}}$ are computed \emph{exclusively}
+from the training partition to prevent information leakage.  Normalisation
+parameters are saved to \texttt{data/processed/scaler\_params.json} for
+deployment reproducibility.
+
+\subsection{Feature Engineering}
+
+Starting from 14 preprocessed columns, our feature engineering pipeline
+produces 76 candidate features across five categories.
+
+\subsubsection{Temporal Cyclical Encoding}
+Month information is encoded cyclically to capture seasonality without
+the artificial Dec--Jan discontinuity:
+\begin{equation}
+    f_{\sin} = \sin\!\left(\frac{2\pi m}{12}\right), \quad
+    f_{\cos} = \cos\!\left(\frac{2\pi m}{12}\right)
+\end{equation}
+Additional temporal features: quarter, day-of-year, is\_summer, is\_winter,
+decade.
+
+\subsubsection{Lag and Rolling Window Features}
+For temperature, CO\textsubscript{2}, and precipitation, we compute:
+\begin{itemize}
+    \item Lag features: $x_{t-k}$ for $k \in \{1, 3, 6, 12\}$
+    \item Rolling statistics (mean, std, min, max) over windows $w \in \{3, 6, 12\}$ months
+\end{itemize}
+
+\subsubsection{Climate Indices}
+\begin{itemize}
+    \item \textbf{ENSO Proxy:} 3-month rolling mean of temperature anomalies,
+          approximating the Niño 3.4 index.
+    \item \textbf{PDSI Proxy:} Palmer Drought Severity Index approximation using
+          normalised precipitation minus normalised temperature.
+    \item \textbf{Temperature Anomaly:} 30-year rolling climatological baseline
+          departure computed per calendar month.
+\end{itemize}
+
+\subsubsection{Interaction Features}
+CO\textsubscript{2}$\times$Temperature, aridity index ($P/|T|$), cumulative
+CO\textsubscript{2}, and temperature rate-of-change.
+
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=\columnwidth]{correlation_heatmap.png}}
+\caption{Feature correlation matrix (first 20 features after engineering).
+Strong positive correlations appear between temperature variables ($r \approx 0.99$)
+and between CO\textsubscript{2} and sea level ($r \approx 0.99$), reflecting
+the shared long-term warming trend.  A moderate negative correlation exists
+between temperature and precipitation ($r \approx -0.54$) consistent with
+continental mid-latitude seasonal patterns.}
+\label{fig:correlation}
+\end{figure}
+
+\subsubsection{Leakage Removal}
+After feature engineering, 20 contemporaneous target-derived features are
+removed to prevent same-timestep information leakage:
+\begin{itemize}
+    \item All same-step rolling statistics of temperature
+          (\texttt{rollmean}, \texttt{rollstd}, \texttt{rollmin}, \texttt{rollmax}
+           for windows 3, 6, 12)
+    \item \texttt{tmax}, \texttt{tmin} (directly encode current temperature)
+    \item \texttt{enso\_proxy}, \texttt{pdsi\_proxy},
+          \texttt{temp\_anomaly\_30yr}, \texttt{temp\_rate\_of\_change},
+          \texttt{co2\_temp\_interaction}, \texttt{aridity\_proxy}
+\end{itemize}
+This leaves \textbf{52 causal predictor features} for all models.
+
+\subsection{1-Step-Ahead Forecasting Formulation}
+
+To formulate a genuine predictive task, the target column is shifted forward
+by one step before splitting:
+\begin{equation}
+    y_t = T_{t+1}
+\end{equation}
+where $T_{t+1}$ is the observed temperature in the following month.  This
+ensures that features at time $t$ are always temporally prior to the
+prediction target, eliminating residual leakage from contemporaneous measurements.
+
+\subsection{Train-Test Splitting}
+
+An 80/20 temporal split is employed on the resulting 707 aligned records:
+\begin{itemize}
+    \item \textbf{Training:} 565 samples (November 1961 -- November 2008)
+    \item \textbf{Testing:} 142 samples (December 2008 -- September 2020)
+\end{itemize}
+No shuffling is applied; the test set lies strictly after the training set
+in chronological order~\cite{sindhuja2025}.
+
+\subsection{Model Architectures}
+
+We implement eleven models across four categories.
+
+\subsubsection{Baseline Models}
+\begin{enumerate}
+    \item \textbf{Linear Regression:} Ordinary Least Squares on the 52 causal
+          features, without regularisation.  Given the strong AR(1) structure
+          of the real climate record, lag-1 temperature dominates the fit.
+    \item \textbf{Random Forest:} 200 estimators, GridSearchCV-optimised
+          depth, minimum samples to split = 5.
+    \item \textbf{K-Nearest Neighbours:} GridSearchCV over
+          $k \in \{3, 5, 7, 10, 15\}$; best $k = 7$.
+    \item \textbf{Decision Tree:} GridSearchCV over depths
+          $\{3, 5, 7, 10, \text{None}\}$; best depth = unrestricted.
+\end{enumerate}
+
+\subsubsection{Gradient Boosted Models}
+\begin{enumerate}
+    \item \textbf{CatBoost~\cite{catboost2018}:} 1000 iterations, learning
+          rate 0.05, depth 8, early stopping at 50 rounds with a 10\%
+          validation holdout of the training set.
+    \item \textbf{XGBoost~\cite{xgboost2016}:} 500 estimators, learning rate
+          0.05, max depth 6, early stopping.
+    \item \textbf{Gradient Boosting (sklearn):} 300 estimators, learning rate
+          0.05.
+\end{enumerate}
+
+\subsubsection{Deep Learning Models}
+\begin{enumerate}
+    \item \textbf{LSTM (Vanilla):} Single bidirectional LSTM layer with 64
+          hidden units, dropout 0.3, sequence length 24, trained with Adam
+          ($\eta = 0.001$) and early stopping (patience = 10) for up to
+          50 epochs.  Built with TensorFlow/Keras (144\,193 parameters).
+    \item \textbf{1D-CNN:} Two Conv1D layers (64 and 128 filters, kernel size 3)
+          with MaxPooling and GlobalAveragePooling, followed by Dense(64)→Dense(1).
+          43\,073 parameters; trained for 50 epochs with early stopping.
+\end{enumerate}
+
+\subsubsection{Ensemble and Hybrid Models}
+\begin{enumerate}
+    \item \textbf{Voting Ensemble:} Weighted average of independently trained
+          Random Forest, CatBoost, and XGBoost on the 52-feature set.
+    \item \textbf{Hybrid AI-Physics:} Two-stage architecture combining a
+          Stefan-Boltzmann energy-balance model with CatBoost residual learning
+          (see Section~\ref{sec:hybrid}).
+\end{enumerate}
+
+\subsection{Hybrid AI-Physics Model}
+\label{sec:hybrid}
+
+\subsubsection{Stage 1 — Stefan-Boltzmann Energy-Balance Physics}
+The equilibrium temperature is derived from the planet's top-of-atmosphere
+energy balance, with effective emissivity modulated by CO\textsubscript{2}:
+\begin{equation}
+    T_{\text{eq}} = \left[\frac{S(1-\alpha)}{4\,\varepsilon(C)\,\sigma}\right]^{1/4}
+    \label{eq:sbm}
+\end{equation}
+where $S = 1361$~W/m\textsuperscript{2} is the solar constant,
+$\alpha = 0.30$ is the planetary albedo,
+$\sigma = 5.67 \times 10^{-8}$~W/m\textsuperscript{2}/K\textsuperscript{4}$
+is the Stefan-Boltzmann constant, and the CO\textsubscript{2}-dependent
+effective emissivity is:
+\begin{equation}
+    \varepsilon(C) = \varepsilon_0 - \beta \ln\!\left(\frac{C}{C_{\text{ref}}}\right)
+    \label{eq:emissivity}
+\end{equation}
+with $\varepsilon_0 = 0.612$, $\beta = 0.015$, and
+$C_{\text{ref}} = 280$~ppm (pre-industrial level).  As CO\textsubscript{2}
+increases, emissivity decreases, trapping more outgoing longwave radiation
+and raising $T_{\text{eq}}$ --- a direct implementation of the greenhouse
+effect.  The model is trained on Z-normalised inputs; for normalised
+CO\textsubscript{2} values (mean $\approx 0$, std $\approx 1$), a linear
+physics proxy is substituted to approximate the log-relationship in
+normalised space.
+
+\subsubsection{Stage 2 — ML Residual Correction}
+A CatBoost regressor (500 iterations, learning rate 0.05, depth 6) is trained
+on the residuals between physics predictions and observed temperatures:
+\begin{equation}
+    \hat{T}(t) = T_{\text{physics}}(t) + f_{\text{ML}}\!\left(\mathbf{x}_t;\,\theta\right)
+    \label{eq:hybrid}
+\end{equation}
+where $f_{\text{ML}}$ is the CatBoost function parameterised by $\theta$,
+trained on residuals $r_t = T_{\text{obs}}(t) - T_{\text{physics}}(t)$.
+A 90/10 internal training/validation split guides early stopping.
+
+% ============================================================================
+%  IV. EXPERIMENTAL RESULTS
+% ============================================================================
+\section{Experimental Results}
+
+\subsection{Evaluation Metrics}
+
+Following~\cite{sindhuja2025}, we evaluate all models using four metrics on
+Z-normalised temperature targets:
+\begin{itemize}
+    \item \textbf{MSE:} $\frac{1}{n}\sum_{i=1}^{n}(y_i - \hat{y}_i)^2$
+    \item \textbf{MAE:} $\frac{1}{n}\sum_{i=1}^{n}|y_i - \hat{y}_i|$
+    \item \textbf{RMSE:} $\sqrt{\text{MSE}}$
+    \item \textbf{$R^2$:} $1 - \frac{\sum(y_i - \hat{y}_i)^2}{\sum(y_i - \bar{y})^2}$
+    \item \textbf{MAPE:} $\frac{100}{n}\sum_{i=1}^{n}\left|\frac{y_i - \hat{y}_i}{y_i}\right|$
+\end{itemize}
+
+\subsection{Overall Model Comparison}
+
+Table~\ref{tab:results} presents the comprehensive comparison of all eleven
+models, sorted by RMSE.  On the leakage-free real-data benchmark, Linear
+Regression achieves the best performance (RMSE = 0.0685, $R^2 = 0.978$),
+followed by the Hybrid AI-Physics model (RMSE = 0.286, $R^2 = 0.626$).
+
+\begin{table}[htbp]
+\caption{Model Performance Comparison — Real Data, Leakage-Free, 1-Step-Ahead
+Forecasting (sorted by RMSE, Z-normalised targets)}
+\label{tab:results}
+\centering
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Model} & \textbf{MSE} & \textbf{MAE} & \textbf{RMSE} & \textbf{$R^2$} \\
+\midrule
+LinearRegression      & 0.0047 & 0.0543 & \textbf{0.0685} & 0.9785 \\
+HybridAIPhysics       & 0.0816 & 0.2314 & 0.2857          & 0.6257 \\
+RandomForest          & 0.4351 & 0.5262 & 0.6596          & $-$0.9949 \\
+CNN\_1D               & 0.4363 & 0.5201 & 0.6606          & $-$0.9750 \\
+LSTM\_vanilla         & 0.4426 & 0.5265 & 0.6653          & $-$1.0035 \\
+DecisionTree          & 0.4591 & 0.5490 & 0.6776          & $-$1.1048 \\
+GradientBoosting      & 0.5063 & 0.5680 & 0.7116          & $-$1.3214 \\
+VotingEnsemble        & 0.5195 & 0.5768 & 0.7208          & $-$1.3819 \\
+KNN                   & 0.5800 & 0.6304 & 0.7616          & $-$1.6591 \\
+XGBoost               & 0.7753 & 0.7380 & 0.8805          & $-$2.5545 \\
+CatBoost              & 1.2970 & 0.9189 & 1.1388          & $-$4.9463 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=\columnwidth]{model_comparison_rmse.png}}
+\caption{RMSE comparison across all eleven models on the real-data
+leakage-free benchmark.  Linear Regression far outperforms all other
+models (RMSE = 0.0685), while the Hybrid AI-Physics model is a distant
+second (RMSE = 0.286).  All tree-based and deep learning models yield
+negative $R^2$ on the held-out test set, indicating they could not
+generalise beyond the simple AR(1) pattern exploited by Linear Regression.}
+\label{fig:model_comparison}
+\end{figure}
+
+\subsection{Baseline Model Analysis}
+
+\textbf{Linear Regression} attains an exceptional RMSE of 0.0685 and
+$R^2 = 0.978$, demonstrating that the 52 causal features --- particularly
+\texttt{temperature\_lag1} (one-month temperature lag) --- provide an almost
+complete description of the next month's temperature for real observational
+data.  This strong AR(1) structure is physically interpretable: month-to-month
+temperature persistence is a well-known property of both the ocean thermal
+inertia and the global atmospheric circulation.
+
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=\columnwidth]{pred_vs_actual_linearregression.png}}
+\caption{Linear Regression predictions vs.\ actual temperatures on the test set
+(December 2008 -- September 2020).  The model tracks the seasonal cycle and
+long-term trend almost perfectly, with error shading barely visible at this
+scale.  Annotated metrics: RMSE = 0.0685, $R^2 = 0.978$.}
+\label{fig:lr_pred}
+\end{figure}
+
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=\columnwidth]{residuals_linearregression.png}}
+\caption{Residual analysis for Linear Regression: (left) residuals vs.\ fitted
+values showing homoscedastic, mean-zero scatter; (centre) residual histogram
+closely matching a Gaussian distribution; (right) Q-Q plot confirming near-normal
+residuals.  These diagnostics confirm the validity of the linear model assumptions
+on this dataset.}
+\label{fig:residuals}
+\end{figure}
+
+Random Forest (RMSE = 0.660) and Decision Tree (RMSE = 0.678) perform
+substantially worse, as tree-based models are unable to extrapolate the
+warming trend and exhibit high variance on the held-out period.
+KNN ($k=7$, RMSE = 0.762) suffers from the curse of dimensionality in the
+52-feature space.
+
+\subsection{Gradient Boosted Model Analysis}
+
+Gradient Boosting (RMSE = 0.712) outperforms both XGBoost (0.880) and
+CatBoost (1.139), though all three show negative $R^2$ on the test partition.
+The unexpectedly poor CatBoost performance (worst among all models,
+$R^2 = -4.946$) is attributable to the strong AR(1) signal: the gradient
+boosting framework is optimised against a complex loss landscape and produces
+large variance in the residual-fitting phase when the target is dominated
+by a simple, stable linear pattern.  This is consistent with the statistical
+bias-variance tradeoff: models with high capacity can overfit the training
+set structure and extrapolate poorly.
+
+\subsection{Deep Learning Results}
+
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=\columnwidth]{training_history_lstm_vanilla.png}}
+\caption{LSTM training and validation loss curves.  Training converges in
+approximately 13 epochs before early stopping triggers.  Validation loss
+tracks training loss closely up to epoch 10, after which a slight divergence
+indicates mild overfitting given the limited 541-sequence training set.}
+\label{fig:lstm_training}
+\end{figure}
+
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=\columnwidth]{training_history_cnn_1d.png}}
+\caption{1D-CNN training and validation loss curves over 50 epochs.  The CNN
+converges substantially faster than the LSTM, leveraging local convolutional
+patterns.  Early stopping terminates training to prevent overfitting.}
+\label{fig:cnn_training}
+\end{figure}
+
+The LSTM attains RMSE = 0.665 ($R^2 = -1.004$) on 118 test sequences.
+As shown in Fig.~\ref{fig:lstm_training}, training completes in 13 epochs
+before early stopping.  The 1D-CNN achieves comparable performance
+(RMSE = 0.661, $R^2 = -0.975$), benefiting from faster convergence
+via local temporal convolutions.  Both deep learning models are trained on
+541 sliding-window sequences of length 24 (yielding
+$X \in \mathbb{R}^{541 \times 24 \times 52}$) and cannot exploit the full
+AR(1) lag structure as efficiently as Linear Regression with explicit lag
+features.
+
+\subsection{Hybrid AI-Physics Model Performance}
+
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=\columnwidth]{pred_vs_actual_hybridaiphysics.png}}
+\caption{Hybrid AI-Physics model predictions vs.\ actual temperatures
+(December 2008 -- September 2020).  The model captures medium-term trends
+effectively, ranking second overall with RMSE = 0.286 and $R^2 = 0.626$.
+The physics component provides a physically-grounded CO\textsubscript{2}
+forcing baseline while the CatBoost residual corrector captures intra-annual
+variability.}
+\label{fig:hybrid_pred}
+\end{figure}
+
+The Hybrid AI-Physics model ranks second among all models (RMSE = 0.286,
+$R^2 = 0.626$, Table~\ref{tab:results}).  The energy-balance physics component
+(Eq.~\ref{eq:sbm}) provides a physically-constrained temperature baseline
+driven by CO\textsubscript{2} forcing, while the CatBoost residual corrector
+captures seasonal and interannual variability beyond radiative forcing.  The
+model's strong $R^2$ relative to tree-based approaches validates the hypothesis
+that embedding physical domain knowledge improves extrapolation into the test
+period~\cite{reichstein2019,beucler2021}.
+
+\subsection{Feature Importance Analysis}
+
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=\columnwidth]{feature_importance_catboost.png}}
+\caption{Top-20 CatBoost feature importances computed on the 52 causal
+features.  Lag features of temperature (\texttt{temperature\_lag1},
+\texttt{temperature\_lag3}) and CO\textsubscript{2} lag features dominate,
+confirming the strong autocorrelation structure in real climate data.
+CO\textsubscript{2}-based features rank highly, reflecting the long-term
+forcing signal captured by the real Keeling Curve data.}
+\label{fig:feature_importance}
+\end{figure}
+
+Fig.~\ref{fig:feature_importance} presents the CatBoost feature importance
+rankings (despite CatBoost's poor test RMSE, its feature importances remain
+physically interpretable as a measure of information content in the training set).
+Lag-1 and lag-3 temperature features dominate, confirming the AR(1)/AR(3)
+structure.  CO\textsubscript{2} lag features rank prominently due to the
+monotonically increasing Keeling Curve trend in the real data providing a
+strong signal for the long-term temperature drift.
+
+\subsection{Climate Anomaly Analysis}
+
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=\columnwidth]{climate_anomalies.png}}
+\caption{Annual temperature anomaly time series relative to the 1961--1993
+baseline derived from real NASA GISTEMP data.  The canonical warming signature
+is clearly visible: predominantly negative anomalies (blue bars) in the 1960s
+and 1970s, a transition in the 1980s--1990s, and accelerating positive anomalies
+(red bars) from 2000 onwards, with peak warming exceeding +0.9\textdegree{}C
+relative to the climatological mean.  This pattern mirrors the NASA GISS
+observational record~\cite{nasa_giss}.}
+\label{fig:anomalies}
+\end{figure}
+
+The annual anomaly analysis (Fig.~\ref{fig:anomalies}) reveals the characteristic
+anthropogenic warming signature in the real observational record.  This is
+qualitatively distinct from synthetic data: the real series exhibits an
+accelerating positive trend post-2000 that is consistent with the IPCC AR6
+assessment of increasing warming rates~\cite{ipcc2023}.
+
+\subsection{Seasonal Distribution Analysis}
+
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=\columnwidth]{box_plots.png}}
+\caption{Monthly distribution of temperature and precipitation from real
+observational data.  Temperature exhibits a clear seasonal cycle (peak median
+in July/August), while precipitation shows an inverse relationship with
+temperature.  Interquartile ranges widen in transitional months (Apr, Oct),
+reflecting higher inter-annual variability during meteorological season
+changes.}
+\label{fig:boxplots}
+\end{figure}
+
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=\columnwidth]{scatter_co2_vs_temperature.png}}
+\caption{Scatter plot of CO\textsubscript{2} concentration vs.\ temperature
+coloured by year.  A strong positive linear relationship
+(slope $\approx 0.026$\textdegree{}C/ppm) is visible, with systematic
+progression from cooler, lower-CO\textsubscript{2} observations (blue, early
+decades) to warmer, higher-CO\textsubscript{2} observations (yellow, recent
+decades).  The 95\% confidence interval band confirms a statistically robust
+trend.}
+\label{fig:scatter}
+\end{figure}
+
+% ============================================================================
+%  V. DISCUSSION
+% ============================================================================
+\section{Discussion}
+
+\subsection{Why Linear Regression Dominates}
+
+The dominance of Linear Regression (RMSE = 0.0685, $R^2 = 0.978$) on the
+leakage-free real-data benchmark surprises at first glance but is physically
+expected.  Monthly global mean temperature has an extremely strong AR(1)
+coefficient ($\rho_1 \approx 0.98$): the best predictor of next month's
+temperature is this month's temperature.  With \texttt{temperature\_lag1}
+explicitly included as a causal feature, a linear model effectively implements
+a single-step random-walk-with-drift forecaster.  This outperforms complex
+nonlinear models because:
+\begin{enumerate}
+    \item The warming trend is globally monotonic; nonlinear models that learn
+          training variance cannot extrapolate it reliably.
+    \item Only 565 training samples are available; tree-based and deep learning
+          models overfit the training distribution and fail to generalise.
+    \item AR(1) temperature dynamics are genuinely linear to a first approximation;
+          nonlinear capacity is wasted capacity on this dataset.
+\end{enumerate}
+
+This contrasts with the synthetic data results in the preliminary report (where
+Hybrid AI-Physics ranked best at RMSE = 1.303) because the synthetic generator
+introduced non-linear CO\textsubscript{2} interactions that rewarded physics-informed
+models.  On real data with a dominant AR(1) structure, the simplest model wins ---
+a result consistent with Occam's Razor and the principle of parsimony in time-series
+forecasting~\cite{huntingford2019}.
+
+\subsection{Hybrid AI-Physics Model Insights}
+
+The Hybrid AI-Physics model (second, RMSE = 0.286) achieves the only meaningful
+positive $R^2$ (0.626) beyond Linear Regression.  Its physics component (the
+Stefan-Boltzmann energy balance, Eq.~\ref{eq:sbm}) provides a CO\textsubscript{2}
+forcing baseline that partially explains the long-term trend, while the CatBoost
+residual corrector captures seasonal variability.  The model is markedly more
+data-efficient than pure black-box approaches because the physics component constrains
+the solution space.  This validates the hybridisation paradigm advocated by
+Reichstein et al.~\cite{reichstein2019}.
+
+\subsection{CatBoost vs.\ Sindhuja et al.\ Findings}
+
+Our benchmark shows CatBoost performing worst among all models
+(RMSE = 1.139, $R^2 = -4.946$).  This differs from the original paper's
+finding of CatBoost as the best model~\cite{sindhuja2025}, for two reasons:
+(i) the original paper used a different dataset without leakage-safe feature
+engineering — our protocol removes 20 features that previously inflated
+non-linear model accuracy; and (ii) the dominant AR(1) structure of real
+monthly global temperature makes gradient boosting's iterative residual fitting
+suboptimal relative to a direct linear fit.  On datasets with genuine nonlinear
+interactions (e.g., regional precipitation regime shifts, ENSO-mediated teleconnections),
+CatBoost's ordered boosting is expected to provide greater advantage.
+
+\subsection{Data Leakage Impact}
+
+Removing the 20 contemporaneous target-derived features has a dramatic effect
+on the results relative to a naive setup.  In particular, rolling statistics
+computed at time $t$ over a window including time $t$ directly encode a smoothed
+version of the current target, providing spuriously high predictive performance
+to nonlinear models that exploit this shortcut.  Our leakage-removal protocol
+produces a genuine out-of-sample evaluation, resulting in negative $R^2$ for
+most tree-based models --- a more honest characterisation of forecast skill.
+
+\subsection{Limitations}
+
+\begin{itemize}
+    \item \textbf{Grid-Box vs.\ Global Average:} Temperature from Open-Meteo
+          represents a single grid-box rather than a true global mean, limiting
+          spatial representativeness.
+    \item \textbf{Short Test Period:} The 142-sample test window (2009--2020)
+          represents only one~ENSO cycle; multi-decadal evaluation would provide
+          more robust estimates.
+    \item \textbf{Uncertainty Quantification:} Point predictions lack uncertainty
+          bounds; Bayesian or conformal prediction approaches are recommended for
+          operational forecasting.
+    \item \textbf{Single-Variable Prediction:} Our models predict spatially-averaged
+          temperature; gridded global projections would require spatial modelling
+          extensions.
+\end{itemize}
+
+% ============================================================================
+%  VI. CONCLUSION
+% ============================================================================
+\section{Conclusion}
+
+This paper presents a comprehensive implementation and evaluation of eleven
+machine learning models for climate change prediction on real observational data,
+extending the methodology of Sindhuja et al.~\cite{sindhuja2025} with critical
+rigour improvements: real NASA/NOAA data, leakage-safe feature engineering,
+1-step-ahead forecasting, and an upgraded Stefan-Boltzmann physics component.
+
+On the resulting leakage-free benchmark, Linear Regression attains the best
+generalisation (RMSE = 0.0685, $R^2 = 0.978$) by exploiting the dominant AR(1)
+structure of monthly global mean temperature.  The Hybrid AI-Physics model ranks
+second (RMSE = 0.286, $R^2 = 0.626$), validating the physics-informed residual
+correction paradigm.  All other models yield negative $R^2$, demonstrating that
+model complexity alone does not guarantee forecasting skill on real climate data.
+
+Future directions include: (i) extending to multi-step probabilistic forecasting
+with conformal prediction intervals; (ii) spatial grid-level modelling using
+Graph Neural Networks over the climate observation network; (iii) incorporating
+ENSO state conditioning as an explicit input rather than a proxy feature; and
+(iv) operational validation against ERA5 reanalysis at sub-monthly resolution.
+
+The complete implementation, including all source code, trained models, 19
+publication-quality figures, and interactive dashboard, is available as an
+open-source Python package.
+
+% ============================================================================
+%  ACKNOWLEDGMENT
+% ============================================================================
+\section*{Acknowledgment}
+The authors acknowledge the foundational work of Sindhuja et al.~\cite{sindhuja2025},
+whose paper at ICRDICCT'25 motivated this extended implementation study.  Real
+climate data were obtained from NASA GISS (GISTEMP v4), NOAA Global Monitoring
+Laboratory (Mauna Loa CO\textsubscript{2}), Our World in Data (sea level), and
+Open-Meteo Historical Weather API.
+
+% ============================================================================
+%  REFERENCES
+% ============================================================================
+\begin{thebibliography}{00}
+
+\bibitem{sindhuja2025}
+E.~Sindhuja, M.S.~Begum, U.~Shanthi, E.~Neha, and Y.~Madhurima,
+``Climate change prediction and analysis using machine learning,''
+in \emph{Proc.\ Int.\ Conf.\ Recent Developments in Informatics, Computing,
+Communication and Technology (ICRDICCT'25)}, 2025, pp.~401--406.
+
+\bibitem{ipcc2023}
+IPCC, ``Climate Change 2023: Synthesis Report,''
+\emph{Contribution of Working Groups I, II and III to the Sixth Assessment
+Report of the Intergovernmental Panel on Climate Change}, 2023.
+
+\bibitem{gcm_review}
+R.~Stoy et al.,
+``A review of climate models for climate change impact assessment,''
+\emph{Environmental Science \& Technology}, vol.~54, no.~14,
+pp.~8520--8532, 2020.
+
+\bibitem{ml_climate_review}
+P.~Kadow et al.,
+``Artificial intelligence reconstructs missing climate information,''
+\emph{Nature Geoscience}, vol.~13, pp.~408--413, 2020.
+
+\bibitem{huntingford2019}
+C.~Huntingford et al.,
+``Machine learning and artificial intelligence to aid climate change research
+and preparedness,''
+\emph{Environmental Research Letters}, vol.~14, no.~12, p.~124007, 2019.
+
+\bibitem{ise2019}
+T.~Ise and Y.~Oka,
+``Forecasting climatic trends using neural networks: An experimental study
+using global historical data,''
+\emph{Frontiers in Robotics and AI}, vol.~6, p.~32, 2019.
+
+\bibitem{catboost2018}
+L.~Prokhorenkova, G.~Gusev, A.~Vorobev, A.V.~Dorogush, and A.~Gulin,
+``CatBoost: unbiased boosting with categorical features,''
+in \emph{Advances in Neural Information Processing Systems (NeurIPS)},
+2018, pp.~6638--6648.
+
+\bibitem{xgboost2016}
+T.~Chen and C.~Guestrin,
+``XGBoost: A scalable tree boosting system,''
+in \emph{Proc.\ 22nd ACM SIGKDD Int.\ Conf.\ Knowledge Discovery
+and Data Mining}, 2016, pp.~785--794.
+
+\bibitem{lightgbm2017}
+G.~Ke et al.,
+``LightGBM: A highly efficient gradient boosting decision tree,''
+in \emph{Advances in Neural Information Processing Systems (NeurIPS)},
+2017, pp.~3146--3154.
+
+\bibitem{lstm1997}
+S.~Hochreiter and J.~Schmidhuber,
+``Long short-term memory,''
+\emph{Neural Computation}, vol.~9, no.~8, pp.~1735--1780, 1997.
+
+\bibitem{salman2015}
+A.G.~Salman, B.~Heryadi, E.~Abdurachman, and W.~Suparta,
+``Weather forecasting using deep learning techniques,''
+in \emph{Proc.\ Int.\ Conf.\ Advanced Computer Science and Information
+Systems (ICACSIS)}, 2015, pp.~281--285.
+
+\bibitem{cnn_climate2020}
+S.~Ham, J.~Kim, and J.~Luo,
+``Deep learning for multi-year ENSO forecasts,''
+\emph{Nature}, vol.~573, pp.~568--572, 2019.
+
+\bibitem{reichstein2019}
+M.~Reichstein et al.,
+``Deep learning and process understanding for data-driven Earth system
+science,''
+\emph{Nature}, vol.~566, pp.~195--204, 2019.
+
+\bibitem{beucler2021}
+T.~Beucler et al.,
+``Enforcing analytic constraints in neural networks emulating physical
+systems,''
+\emph{Physical Review Letters}, vol.~126, no.~9, p.~098302, 2021.
+
+\bibitem{nasa_giss}
+NASA GISS,
+``GISS Surface Temperature Analysis (GISTEMP v4),''
+\url{https://data.giss.nasa.gov/gistemp/}, 2024.
+
+\end{thebibliography}
+
+\end{document}

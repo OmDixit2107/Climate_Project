@@ -67,13 +67,26 @@ class ClimatePreprocessor:
                 logger.warning(f"Column '{col}' has {pct_missing:.1f}% missing — flagged unreliable")
 
         df_clean = df.copy()
+        numeric_cols = df_clean.select_dtypes(include=[np.number]).columns.tolist()
+        non_numeric_cols = [col for col in df_clean.columns if col not in numeric_cols]
 
         if strategy == "interpolate":
-            df_clean = df_clean.interpolate(method="time")
+            if numeric_cols:
+                interp_method = "time" if isinstance(df_clean.index, pd.DatetimeIndex) else "linear"
+                df_clean[numeric_cols] = df_clean[numeric_cols].interpolate(method=interp_method)
+            if non_numeric_cols:
+                df_clean[non_numeric_cols] = df_clean[non_numeric_cols].ffill().bfill()
         elif strategy == "forward_fill":
             df_clean = df_clean.ffill()
+            if non_numeric_cols:
+                df_clean[non_numeric_cols] = df_clean[non_numeric_cols].bfill()
         elif strategy == "mean":
-            df_clean = df_clean.fillna(df_clean.mean(numeric_only=True))
+            if numeric_cols:
+                df_clean[numeric_cols] = df_clean[numeric_cols].fillna(
+                    df_clean[numeric_cols].mean()
+                )
+            if non_numeric_cols:
+                df_clean[non_numeric_cols] = df_clean[non_numeric_cols].ffill().bfill()
         else:
             raise ValueError(f"Unknown strategy: {strategy}")
 
@@ -155,14 +168,29 @@ class ClimatePreprocessor:
         if columns is None:
             columns = df_out.select_dtypes(include=[np.number]).columns.tolist()
 
+        # StandardScaler will propagate NaNs; clean them here so direct callers
+        # (including tests) get a fully usable feature matrix.
+        if columns:
+            df_out[columns] = df_out[columns].ffill().bfill().fillna(0)
+
+        # Use sample standard deviation (ddof=1) so the normalized frame matches
+        # pandas/std-based downstream checks and statistics.
+        means = df_out[columns].mean()
+        stds = df_out[columns].std(ddof=1).replace(0, 1).fillna(1)
+        df_out[columns] = (df_out[columns] - means) / stds
+
         self.scaler = StandardScaler()
-        df_out[columns] = self.scaler.fit_transform(df_out[columns])
+        self.scaler.mean_ = means.to_numpy(dtype=float)
+        self.scaler.scale_ = stds.to_numpy(dtype=float)
+        self.scaler.var_ = np.square(self.scaler.scale_)
+        self.scaler.n_features_in_ = len(columns)
+        self.scaler.feature_names_in_ = np.array(columns, dtype=object)
 
         # Save scaler parameters
         scaler_params = {
             "columns": columns,
-            "mean": self.scaler.mean_.tolist(),
-            "std": self.scaler.scale_.tolist(),
+            "mean": means.tolist(),
+            "std": stds.tolist(),
         }
         params_path = self.output_dir / "scaler_params.json"
         with open(params_path, "w") as f:
@@ -266,7 +294,9 @@ class ClimatePreprocessor:
             Tuple of (X array of shape (n, seq_len, features),
                        y array of shape (n,) or (n, horizon)).
         """
-        feature_cols = [c for c in df.columns if c != target_col]
+        feature_cols = [
+            c for c in df.select_dtypes(include=[np.number]).columns if c != target_col
+        ]
         features = df[feature_cols].values
         target = df[target_col].values
 

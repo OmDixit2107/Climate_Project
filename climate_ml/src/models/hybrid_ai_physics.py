@@ -186,7 +186,8 @@ class HybridAIPhysicsModel:
         self.ml_model = CatBoostRegressor(
             iterations=500, learning_rate=0.05, depth=6,
             verbose=0, random_seed=self.random_state,
-            early_stopping_rounds=30,
+            early_stopping_rounds=30, thread_count=1,
+            allow_writing_files=False,
         )
 
         # Use last 10% as validation

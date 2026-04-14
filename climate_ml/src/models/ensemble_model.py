@@ -32,15 +32,16 @@ class VotingEnsemble:
         self.name = "VotingEnsemble"
         self.models = {
             "RF": RandomForestRegressor(
-                n_estimators=200, random_state=random_state, n_jobs=-1
+                n_estimators=200, random_state=random_state, n_jobs=1
             ),
             "CatBoost": CatBoostRegressor(
                 iterations=500, learning_rate=0.05, depth=6,
-                verbose=0, random_seed=random_state,
+                verbose=0, random_seed=random_state, thread_count=1,
+                allow_writing_files=False,
             ),
             "XGBoost": XGBRegressor(
                 n_estimators=500, learning_rate=0.05, max_depth=6,
-                random_state=random_state, verbosity=0,
+                random_state=random_state, verbosity=0, n_jobs=1,
             ),
         }
         self.is_fitted = False
@@ -98,19 +99,20 @@ class StackingEnsemble:
         self.n_splits = n_splits
         self.base_models = {
             "RF": RandomForestRegressor(
-                n_estimators=200, random_state=random_state, n_jobs=-1
+                n_estimators=200, random_state=random_state, n_jobs=1
             ),
             "XGBoost": XGBRegressor(
                 n_estimators=500, learning_rate=0.05, max_depth=6,
-                random_state=random_state, verbosity=0,
+                random_state=random_state, verbosity=0, n_jobs=1,
             ),
             "LightGBM": LGBMRegressor(
                 n_estimators=500, learning_rate=0.05, max_depth=6,
-                random_state=random_state, verbose=-1,
+                random_state=random_state, verbose=-1, n_jobs=1,
             ),
             "CatBoost": CatBoostRegressor(
                 iterations=500, learning_rate=0.05, depth=6,
-                verbose=0, random_seed=random_state,
+                verbose=0, random_seed=random_state, thread_count=1,
+                allow_writing_files=False,
             ),
         }
         self.meta_learner = Ridge(alpha=1.0)
@@ -188,7 +190,7 @@ class XGBoostClimate:
         self.model = XGBRegressor(
             n_estimators=1000, learning_rate=0.05, max_depth=6,
             early_stopping_rounds=50, random_state=random_state,
-            verbosity=0,
+            verbosity=0, n_jobs=1,
         )
         self.is_fitted = False
 

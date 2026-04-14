@@ -4,13 +4,35 @@
 # =============================================================================
 
 data:
-  use_real_api: false          # Set true only if you have NOAA/NASA API keys
-  noaa_api_token: ""           # NOAA CDO API token (optional)
-  n_years_synthetic: 60        # Years of synthetic data to generate (1964-2023)
+  # true = download real climate series (NASA GISTEMP, NOAA CO₂, OWID sea level,
+  # Open-Meteo precipitation/humidity). Requires internet. On failure the pipeline
+  # raises an error — it does not fall back to synthetic data.
+  use_real_api: true
+  # Optional: NOAA Climate Data Online token if you extend data_collection to use CDO.
+  noaa_api_token: ""
+  # Synthetic: years to generate. Real: keep only the most recent N years after merge.
+  n_years_synthetic: 60
   target_variable: "temperature"
   sequence_length: 24          # Months of history for LSTM/CNN input
   forecast_horizon: 1          # Months ahead to predict
   seed: 42
+
+  # Options when use_real_api is true (passed to real_data_sources.assemble_real_climate_dataframe)
+  real_data:
+    timeout_seconds: 120
+    user_agent: "ClimateML/1.0 (education/research)"
+    # GISTEMP anomaly (°C) + baseline → pipeline "temperature" column (approx. absolute scale).
+    temp_baseline_c: 14.0
+    # Override default CSV URLs if needed:
+    # sources:
+    #   gistemp: "https://data.giss.nasa.gov/gistemp/tabledata_v4/GLB.Ts+dSST.csv"
+    #   co2_mlo: "https://gml.noaa.gov/webdata/ccgg/trends/co2/co2_mm_mlo.csv"
+    #   sea_level_owid: "https://ourworldindata.org/grapher/sea-level-rise.csv"
+    open_meteo:
+      # ERA5-based daily archive aggregated to monthly; one grid point (continental US default).
+      latitude: 40.0
+      longitude: -100.0
+      chunk_years: 8            # Years per HTTP request (fewer requests = faster, larger chunks)
 
 preprocessing:
   missing_strategy: "interpolate"   # interpolate | forward_fill | mean

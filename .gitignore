@@ -1,0 +1,67 @@
+# Virtual environments
+.venv/
+.venv311/
+venv/
+env/
+ENV/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+
+# Pytest
+.pytest_cache/
+.pytest_tmp/
+*.pytest_tmp
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb
+
+# Distribution / packaging
+build/
+dist/
+*.egg-info/
+*.egg
+pip-wheel-metadata/
+
+# IDE
+.idea/
+.vscode/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs (keep pipeline.log since it is informative)
+*.log.bak
+
+# LaTeX build artifacts
+*.aux
+*.bbl
+*.blg
+*.fdb_latexmk
+*.fls
+*.lof
+*.lot
+*.out
+*.synctex.gz
+*.toc
+*.nav
+*.snm
+*.vrb
+
+# Large binary model files (optional — comment out if you want models tracked)
+# climate_ml/data/processed/models/
+
+# CatBoost internal training logs (binary / large)
+climate_ml/catboost_info/learn/
+climate_ml/catboost_info/test/

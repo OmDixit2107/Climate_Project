@@ -66,6 +66,8 @@ class CatBoostClimate:
             "early_stopping_rounds": early_stopping_rounds,
             "verbose": verbose,
             "random_seed": random_state,
+            "thread_count": 1,
+            "allow_writing_files": False,
         }
         self.model = CatBoostRegressor(**self.params)
         self.best_params: Optional[Dict] = None
@@ -199,6 +201,8 @@ class CatBoostClimate:
                 "early_stopping_rounds": 50,
                 "verbose": 0,
                 "random_seed": 42,
+                "thread_count": 1,
+                "allow_writing_files": False,
             }
             model = CatBoostRegressor(**params)
             model.fit(Pool(X_tr, y_tr), eval_set=Pool(X_v, y_v), use_best_model=True)
@@ -215,7 +219,8 @@ class CatBoostClimate:
         # Retrain with best params
         best_full_params = {**self.best_params, "loss_function": "RMSE",
                            "eval_metric": "RMSE", "verbose": 100,
-                           "random_seed": 42, "early_stopping_rounds": 50}
+                           "random_seed": 42, "early_stopping_rounds": 50,
+                           "thread_count": 1, "allow_writing_files": False}
         self.model = CatBoostRegressor(**best_full_params)
         self.fit(X_train, y_train)
 
